@@ -187,43 +187,150 @@ class ImuCalibration:
             return ImuCalibration(**json.load(fh))
 
 
-def calibrate(run: Run, verbose: bool = True) -> ImuCalibration:
-    """Static calibration from the cal_* phases of a recorded run.
-       1. cal_home      : gyro bias + noise, wire noise, accel mean at HOME
-       2. cal_roll/pitch: gravity direction at known tilts (angles from the
-                          wires) -> mounting rotation R_pi (Kabsch).  Using
-                          DIFFERENCES to HOME cancels the unknown accel bias."""
-    cal = ImuCalibration()
-    wins = run.windows("cal_home", settle=3.5)
-    if not wins:
-        raise RuntimeError("no cal_home window in log")
-    _, a, b = wins[0]
-    m, mw = run.imu_mask(a, b), run.wire_mask(a, b)
-    g = run.gyro_dps[m]
-    cal.gyro_bias_dps = g.mean(0).tolist()
-    cal.gyro_sigma_rads = float(np.mean(g.std(0)) * DPS)
-    cal.imu_dt = float(np.median(np.diff(run.imu_t)))
-    f_home = run.acc_ms2[m].mean(0)
-    cal.gravity = float(np.linalg.norm(f_home))
-    if mw.sum() > 5:
-        cal.wire_sigma_rad = run.wire_ang[mw].std(0).tolist()
-        cal.wire_home_offset_rad = run.wire_ang[mw].mean(0).tolist()
-    a_home = np.array(cal.wire_home_offset_rad)
+def _wire_rate_at_imu_times(run: Run, a: float, b: float) -> np.ndarray:
+    """Approximate FK angular speed [rad/s] at each IMU timestamp."""
+    m = run.wire_mask(a, b)
+    tw = np.asarray(run.wire_t[m], float)
+    aw = np.asarray(run.wire_ang[m], float)
+    if len(tw) < 3:
+        return np.full(np.count_nonzero(run.imu_mask(a, b)), np.inf)
+    # Unwrap each Euler component before differentiating.
+    aw = np.unwrap(aw, axis=0)
+    rates = np.gradient(aw, tw, axis=0)
+    mi = run.imu_mask(a, b)
+    ti = run.imu_t[mi]
+    return np.column_stack([np.interp(ti, tw, rates[:, k]) for k in range(3)])
 
-    dA, dB = [], []
-    for name, a, b in run.windows("cal_roll", 3.5) + run.windows("cal_pitch", 3.5):
-        m, mw = run.imu_mask(a, b), run.wire_mask(a, b)
-        if m.sum() < 20 or mw.sum() < 5:
+
+def _static_imu_mask(run: Run, a: float, b: float, gyro_bias_dps,
+                     gyro_limit_dps: float = 1.5,
+                     wire_limit_dps: float = 0.8,
+                     accel_norm_limit: float = 0.30) -> np.ndarray:
+    """Select genuinely quiet samples inside a nominal hold phase.
+
+    A commanded HOLD is not assumed to mean the pneumatic platform has settled.
+    Samples are retained only when gyro rate, FK angular rate and acceleration
+    magnitude are all sufficiently steady.
+    """
+    m = run.imu_mask(a, b)
+    if not np.any(m):
+        return m
+    gyro = np.asarray(run.gyro_dps[m], float) - np.asarray(gyro_bias_dps, float)
+    gyro_ok = np.linalg.norm(gyro, axis=1) <= gyro_limit_dps
+
+    wire_rate = _wire_rate_at_imu_times(run, a, b)
+    wire_ok = np.linalg.norm(wire_rate, axis=1) <= wire_limit_dps * DPS
+
+    acc = np.asarray(run.acc_ms2[m], float)
+    acc_norm = np.linalg.norm(acc, axis=1)
+    med_norm = np.median(acc_norm)
+    # Check both magnitude and vector stability: constant-magnitude linear
+    # acceleration can otherwise masquerade as gravity during a moving phase.
+    med_acc = np.median(acc, axis=0)
+    accel_ok = ((np.abs(acc_norm - med_norm) <= accel_norm_limit) &
+                (np.linalg.norm(acc - med_acc, axis=1) <= accel_norm_limit))
+    return gyro_ok & wire_ok & accel_ok
+
+
+def calibrate(run: Run, verbose: bool = True) -> ImuCalibration:
+    """Calibrate from quiet portions of the nominal calibration holds.
+
+    The platform is pneumatic, so phase labels/commanded holds do not guarantee
+    that it is physically stationary. We therefore reject samples with notable
+    gyro rate, FK angular rate, or changing acceleration magnitude. If there
+    are not enough quiet samples, fail loudly instead of fitting a misleading
+    IMU mounting rotation from dynamic data.
+    """
+    cal = ImuCalibration()
+    wins = run.windows("cal_home", settle=2.0)
+    if not wins:
+        raise RuntimeError("no usable cal_home window in log")
+    _, a, b = wins[0]
+    m_all = run.imu_mask(a, b)
+    if np.count_nonzero(m_all) < 50:
+        raise RuntimeError("too few IMU samples in cal_home")
+
+    # Initial robust gyro bias estimate; stationary samples are then selected
+    # relative to this median rather than assuming the entire phase is static.
+    gyro_all = np.asarray(run.gyro_dps[m_all], float)
+    bias0 = np.median(gyro_all, axis=0)
+    quiet = _static_imu_mask(run, a, b, bias0,
+                             gyro_limit_dps=1.5, wire_limit_dps=0.8,
+                             accel_norm_limit=0.30)
+    if np.count_nonzero(quiet) < 50:
+        raise RuntimeError(
+            f"cal_home has only {np.count_nonzero(quiet)} stationary IMU samples; "
+            "platform may still be moving. Keep it at HOME and record again."
+        )
+    idx = np.flatnonzero(m_all)[quiet]
+    g = np.asarray(run.gyro_dps[idx], float)
+    cal.gyro_bias_dps = np.median(g, axis=0).tolist()
+    cal.gyro_sigma_rads = float(np.mean(np.std(g, axis=0)) * DPS)
+    cal.imu_dt = float(np.median(np.diff(run.imu_t)))
+
+    f_home = np.mean(np.asarray(run.acc_ms2[idx], float), axis=0)
+    cal.gravity = float(np.linalg.norm(f_home))
+    mw = run.wire_mask(a, b)
+    if np.count_nonzero(mw) > 5:
+        # Estimate wire noise/offset only from the same quiet time interval.
+        tw = run.wire_t[mw]
+        wire_quiet = np.interp(tw, run.imu_t[idx], np.ones(len(idx)), left=0, right=0) > 0.5
+        # The interpolation above identifies the time span covered by quiet
+        # samples; apply an explicit angular-rate test to avoid transition data.
+        wa = np.asarray(run.wire_ang[mw], float)
+        wr = np.linalg.norm(np.gradient(np.unwrap(wa, axis=0), tw, axis=0), axis=1)
+        wire_quiet &= wr <= 0.8 * DPS
+        if np.count_nonzero(wire_quiet) > 5:
+            cal.wire_sigma_rad = wa[wire_quiet].std(0).tolist()
+            cal.wire_home_offset_rad = np.median(wa[wire_quiet], axis=0).tolist()
+        else:
+            raise RuntimeError("cal_home has no sufficiently stationary wire samples")
+    else:
+        raise RuntimeError("too few wire samples in cal_home to establish HOME attitude")
+    a_home = np.asarray(cal.wire_home_offset_rad)
+
+    dA, dB, used = [], [], []
+    tilt_windows = run.windows("cal_roll", 2.0) + run.windows("cal_pitch", 2.0)
+    for name, ta, tb in tilt_windows:
+        mi = run.imu_mask(ta, tb)
+        mw = run.wire_mask(ta, tb)
+        if np.count_nonzero(mi) < 50 or np.count_nonzero(mw) < 5:
             continue
-        ang = run.wire_ang[mw].mean(0)
-        dA.append(run.acc_ms2[m].mean(0) - f_home)
-        dB.append(gravity_in_body(ang, cal.gravity) - gravity_in_body(a_home, cal.gravity))
+        quiet = _static_imu_mask(run, ta, tb, cal.gyro_bias_dps,
+                                 gyro_limit_dps=1.8, wire_limit_dps=0.8,
+                                 accel_norm_limit=0.35)
+        if np.count_nonzero(quiet) < 50:
+            continue
+        ii = np.flatnonzero(mi)[quiet]
+        # Restrict wire samples to the time span of the selected quiet IMU data.
+        tlo, thi = run.imu_t[ii[0]], run.imu_t[ii[-1]]
+        widx = np.flatnonzero(mw)
+        widx = widx[(run.wire_t[widx] >= tlo) & (run.wire_t[widx] <= thi)]
+        if len(widx) < 5:
+            continue
+        wa = np.asarray(run.wire_ang[widx], float)
+        tw = np.asarray(run.wire_t[widx], float)
+        wr = np.linalg.norm(np.gradient(np.unwrap(wa, axis=0), tw, axis=0), axis=1)
+        wquiet = wr <= 0.8 * DPS
+        if np.count_nonzero(wquiet) < 5:
+            continue
+        ang = np.median(wa[wquiet], axis=0)
+        f = np.mean(np.asarray(run.acc_ms2[ii], float), axis=0)
+        dA.append(f - f_home)
+        dB.append(gravity_in_body(ang, cal.gravity) -
+                   gravity_in_body(a_home, cal.gravity))
+        used.append(name)
+
     if len(dA) < 2:
-        raise RuntimeError("need >= 2 tilt windows (cal_roll*, cal_pitch*) for mounting fit")
-    dA, dB = np.array(dA), np.array(dB)
+        raise RuntimeError(
+            f"only {len(dA)} stationary tilt poses available for mounting fit; "
+            "need at least two. Check that the platform settles during cal_roll/cal_pitch."
+        )
+    dA, dB = np.asarray(dA), np.asarray(dB)
     R = kabsch(dA, dB)
     res = dB - dA @ R.T
-    cal.mount_fit_rms_deg = float(np.degrees(np.sqrt(np.mean(np.sum(res**2, 1))) / cal.gravity))
+    cal.mount_fit_rms_deg = float(np.degrees(
+        np.sqrt(np.mean(np.sum(res**2, axis=1))) / max(cal.gravity, 1e-9)))
     cal.R_pi = R.tolist()
     cal.accel_bias = (f_home - R.T @ gravity_in_body(a_home, cal.gravity)).tolist()
 
@@ -239,9 +346,10 @@ def calibrate(run: Run, verbose: bool = True) -> ImuCalibration:
         for r in R:
             print("      " + "  ".join(f"{v:+.3f}" for v in r))
         print(f"  mounting fit residual: {cal.mount_fit_rms_deg:.3f} deg "
-              f"({len(dA)} tilt poses)")
-        if cal.mount_fit_rms_deg > 1.0:
-            print("  ⚠ residual > 1°: tilt windows not static, or FK angles unreliable")
+              f"({len(dA)} stationary tilt poses: {', '.join(used)})")
+        if cal.mount_fit_rms_deg > 3.0:
+            print("  ⚠ residual > 3°: do not trust R_pi yet; inspect axis conventions, "
+                  "wire FK and whether the platform was truly stationary.")
     return cal
 
 
@@ -327,19 +435,28 @@ class AttitudeKF:
         return self.x[:3]
 
     def update(self, t_seen, z):
-        """Wire/FK angles seen at time t_seen (physical time = t_seen - delay)."""
+        """Apply a delayed wire/FK observation and replay subsequent gyro data."""
         z = np.asarray(z, float)
-        if not self.hist or np.any(np.abs(z - self.x[:3]) > self.p.gate_deg * DEG):
+        if not self.hist:
             return False
-        t_meas = t_seen - self.p.delay_s
-        j = 0
-        for i in range(len(self.hist) - 1, -1, -1):
-            if self.hist[i][0] <= t_meas:
-                j = i
-                break
-        x, P = self._correct(self.hist[j][1], self.hist[j][2], z, self.R)
+        t_meas = float(t_seen) - self.p.delay_s
+        # A measurement older than retained history cannot be aligned safely.
+        if t_meas < self.hist[0][0] or t_meas > self.hist[-1][0]:
+            return False
+
+        # Find the latest stored state at or before the physical measurement time.
+        j = int(np.searchsorted([h[0] for h in self.hist], t_meas, side="right") - 1)
+        j = max(0, min(j, len(self.hist) - 1))
+        x_prior, P_prior = self.hist[j][1], self.hist[j][2]
+        # Euler angles are periodic; gate the wrapped innovation at the delayed
+        # state, not against the newer current estimate.
+        innovation = (z - x_prior[:3] + np.pi) % (2.0 * np.pi) - np.pi
+        if np.any(np.abs(innovation) > self.p.gate_deg * DEG):
+            return False
+        z_unwrapped = x_prior[:3] + innovation
+        x, P = self._correct(x_prior, P_prior, z_unwrapped, self.R)
         self.hist[j][1], self.hist[j][2] = x, P
-        for i in range(j + 1, len(self.hist)):          # replay
+        for i in range(j + 1, len(self.hist)):
             x, P = self._predict(x, P, self.hist[i][3], self.hist[i][4])
             self.hist[i][1], self.hist[i][2] = x, P
         self.x, self.P = x, P
