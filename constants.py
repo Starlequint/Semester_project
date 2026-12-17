@@ -38,7 +38,7 @@ MAX_TRANSLATION = np.array([0.080, 0.080, 0.030])        # m  around HOME  [TUNE
 MAX_ANGLE = np.array([8.0, 8.0, 8.0]) * DEG              # rad (roll,pitch,yaw) [TUNE]
 
 # Muscle stroke, used by the safety watchdog (not by the cueing itself)
-MUSCLE_L_MIN = 0.76                        # m, over-contraction -> e-stop
+MUSCLE_L_MIN = 0.76                        # m, over-contraction -> e-stop (include 1cm margin)
 MUSCLE_L_MAX = 1.00                        # m (workspace clamp)
 
 # ---------------------------------------------------------------------------
