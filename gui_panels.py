@@ -854,6 +854,15 @@ class GUIPanelsMixin:
                                       activebackground=GREEN, activeforeground=BG,
                                       cursor="hand2", padx=8, pady=4, command=self._toggle_auto_sequence)
         self.auto_seq_btn.pack(fill="x", pady=(0, 2))
+
+        self.flight_btn = tk.Button(
+            card, text="✈  Démarrer vol", font=FLABEL,
+            bg=BG3, fg=GREEN, relief="flat",
+            activebackground=GREEN, activeforeground=BG,
+            cursor="hand2", padx=8, pady=4,
+            command=self._toggle_flight
+        )
+        self.flight_btn.pack(fill="x", pady=(0, 2))
         try:
             seq_info = auto_seq_summary()
         except Exception:

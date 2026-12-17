@@ -14,6 +14,7 @@ from tkinter import messagebox, filedialog
 import threading
 import os
 from datetime import datetime
+from gui_flight import FlightMixin
 
 # ── Hardware ──────────────────────────────────────────────────────────────────
 from dac import set_muscle_pressure, clear_all
@@ -54,7 +55,7 @@ GRAVITY       = 9.81
 # ═════════════════════════════════════════════════════════════════════════════
 # Application
 # ═════════════════════════════════════════════════════════════════════════════
-class RobotGUI(GUIPanelsMixin):
+class RobotGUI(FlightMixin, GUIPanelsMixin):
     """Fenêtre principale. Hérite de GUIPanelsMixin pour tous les _build_*/_update_*."""
 
     def __init__(self, root: tk.Tk):
