@@ -5,7 +5,7 @@ Pick a trajectory CSV (t,fx,fy,fz,p,q,r), see the planner report (peak pose,
 workspace clamp), confirm, fly.  Same preconditions as the auto-sequence.
 Stop button / E-stop abort the flight and send the target back to HOME.
 """
-from tkinter import messagebox, filedialog
+from tkinter import messagebox, filedialog, simpledialog
 
 from ui_theme import GREEN, RED
 from flight_player import load_trajectory, plan_flight, report, FlightPlayer
@@ -48,8 +48,13 @@ class FlightMixin:
                                       "\n\nPlateforme dégagée, main sur l'arrêt d'urgence."):
             self.status_var.set("Vol annulé"); return
 
+        delay = simpledialog.askfloat("Délai avant départ",
+                                      "Délai avant le départ [s] (temps d'aller à la plateforme / lancer la vidéo) :",
+                                      initialvalue=30.0, minvalue=0.0, maxvalue=300.0, parent=self.root)
+        if delay is None:
+            self.status_var.set("Vol annulé"); return
         self.flight = FlightPlayer(
-            self.state, plan,
+            self.state, plan, start_delay_s=delay,
             on_status=lambda m: self.root.after(0, lambda: self.status_var.set(m)))
         self.flight.start()
         self.flight_btn.config(text="⏹  Arrêter vol", fg=RED)

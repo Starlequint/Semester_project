@@ -143,10 +143,12 @@ class FlightPlayer(threading.Thread):
     """
 
     def __init__(self, state, plan: FlightPlan, clock=None,
-                 lead_s: float = C.MOTION_LEAD_S, on_status=print):
+                 lead_s: float = C.MOTION_LEAD_S, on_status=print,
+                 start_delay_s: float = 0.0):
         super().__init__(name="FlightPlayer", daemon=True)
         self.state, self.plan, self.lead_s = state, plan, lead_s
         self._clock = clock
+        self.start_delay_s = float(start_delay_s)
         self._stop_evt = threading.Event()
         self._status = on_status
         self.finished = False
@@ -186,6 +188,17 @@ class FlightPlayer(threading.Thread):
             self._preflight()
             self._status("[FLIGHT] going to HOME…")
             self._go_home()
+            # countdown: time to walk to the platform / start the video
+            t_go = time.perf_counter() + self.start_delay_s
+            last_shown = None
+            while time.perf_counter() < t_go:
+                if self._aborted():
+                    return
+                left = int(t_go - time.perf_counter()) + 1
+                if left != last_shown and (left <= 10 or left % 5 == 0):
+                    self._status(f"[FLIGHT] départ dans {left} s")
+                    last_shown = left
+                time.sleep(0.05)
             end = time.perf_counter() + C.PRE_FLIGHT_HOME_S
             while time.perf_counter() < end:
                 if self._aborted():
@@ -228,8 +241,17 @@ def _main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("csv", nargs="?", help="trajectory CSV (t,fx,fy,fz,p,q,r)")
     ap.add_argument("--demo", action="store_true", help="use the synthetic flight")
+    ap.add_argument("--export-demo", metavar="CSV", help="write the synthetic flight as a trajectory CSV and exit")
     a = ap.parse_args()
 
+    if a.export_demo:
+        from motion_cueing import _synthetic_flight
+        t, f, w = _synthetic_flight(0.1)
+        with open(a.export_demo, "w", newline="") as fh:
+            wr = csv.writer(fh); wr.writerow(["t", "fx", "fy", "fz", "p", "q", "r"])
+            for k in range(len(t)):
+                wr.writerow([f"{t[k]:.3f}", *[f"{v:.5f}" for v in f[k]], *[f"{v:.6f}" for v in w[k]]])
+        print("wrote", a.export_demo, f"({t[-1]:.0f} s)"); return
     if a.demo:
         from motion_cueing import _synthetic_flight
         t, f, w = _synthetic_flight(1.0 / C.CONTROL_RATE_HZ); name = "demo"

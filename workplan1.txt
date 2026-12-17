@@ -1,0 +1,72 @@
+Before writing the plan I need two small additions so that steps 14–16 work. The player needs a start delay, so you have time to walk to the platform, and there is no demo trajectory CSV yet.
+
+Steps 14 and 15 needed two small additions, which I tested. The flight player now takes a start delay (a countdown you can abort) and shows it in the status bar. `python3 flight_player.py --export-demo demo_flight.csv` writes a demo trajectory, and I put a ready-made `demo_flight.csv` in the outputs. The GUI flight button now asks for the delay, with 30 s as the default.
+
+Here is your plan completed and reordered. I moved the pneumatics ahead of powering the compressor and put the platform-motion tests last. Steps marked (+) are ones you hadn't listed.
+
+**A. Setup (no pressure yet)**
+1. Access the platform room.
+2. (+) Check the area: clear space around and under the platform, hardware E-stop within reach.
+3. Open the PC (your Gaspar login).
+4. Connect your git (Starlequint). The repo is under droll23, so you'll need collaborator access or a fork.
+5. Clone and add my files:
+   ```
+   git clone https://github.com/droll23/Semester_project.git && cd Semester_project
+   ```
+   Copy in `attitude_record.py`, `attitude_fusion.py`, `constants.py`, `motion_cueing.py`, `flight_player.py`, `gui_flight.py` and `demo_flight.csv`, then run `patch -p0 < gui_flight.patch` once.
+6. Plug the electronics (24 V valve supply, board, Pi, IMU).
+7. (+) Boot the Pi and check the I²C devices:
+   ```
+   i2cdetect -y 1    # expect 1d, 1f, 48
+   i2cdetect -y 2    # expect 6b
+   ```
+
+**B. Pneumatics**
+8. Make sure the compressor is off and unplugged, with the tank outlet closed (red lever). I read your "unplug the compressor" that way, so correct me if you meant something else.
+9. Plug the pipes.
+10. Connect compressor to pipe.
+11. Connect pipe to regulator and filter.
+12. Start the compressor and let the tank fill.
+13. Open the tank outlet slowly. Open and close the regulator and filter: drain the filter bowl, and check the regulator moves from 0 up to 6 bar on the manometer. Leave it at 6 bar, which is your upstream limit.
+14. (+) Check for leaks, and test the hardware E-stop (valves must go to 0, platform to its lowest position).
+
+**C. Software checks, nobody on the platform**
+15. (+) Dry runs, no hardware motion:
+    ```
+    python3 attitude_record.py --dry-run
+    python3 flight_player.py demo_flight.csv        # offline plan + plot
+    ```
+
+**D. Gyro vs wires vs fusion** (empty platform, GUI closed, since only one program can own the I²C buses)
+16. Run the recording (about 5 min, the platform moves by itself):
+    ```
+    python3 attitude_record.py --amp 6 --pid
+    python3 attitude_analyze.py attitude_run_<date>.npz     # prints the table, writes 2 PNGs + _cal.json
+    ```
+    Run the analysis on a PC if the Pi has no matplotlib.
+17. Save the results:
+    ```
+    git add attitude_run_* && git commit -m "attitude test" && git push
+    ```
+    Or copy them with `scp`. Read the "mounting fit residual" line first.
+
+**E. Flight demo**
+18. Set up the video recording. I assume you mean a camera filming the platform for your records. Put the flight video on the laptop too.
+19. Simulate the trajectory with no delay, empty platform: run `python3 robot_control_gui.py`, calibrate at rest, enable Feedforward (and PID), then press "✈ Démarrer vol" and choose `demo_flight.csv` with delay 0.
+20. Same run with the 30 s delay (the dialog default).
+21. Go to the platform with the laptop. After the countdown there is a 4 s HOME hold, then the motion starts. Press play on the video about 34 s after you confirm the dialog, since the video isn't synchronised automatically yet.
+
+**F. Shutdown (+)**
+22. Disable feedforward so the platform settles to its lowest position. Close the tank outlet, switch off the compressor, vent the lines and unplug. Then commit, push and back up the logs.
+
+**Cautions for the passenger ride (step 21)**
+- **Payload:** your feedforward was only validated at 29 kg, and a person adds a lot. Set `mass_kg` and the centre of mass in the GUI. I'd add known weights in stages first, while watching the pressures and the minimum muscle length. Only ride if there is clear margin.
+- **People:** have a second person at the E-stop and never ride alone. In an emergency the platform drops to its lowest position.
+- **Demo trajectory:** it is a synthetic flight, not your real one. For the real flight you still need a CSV with specific force and rates in the body frame. If you tell me the format of your flight data (position and attitude over time, or simulator output), I can write the converter.
+
+I haven't run any of the software on the real platform, so allow time tomorrow for the first-run fixes I flagged earlier.
+
+Files are in `/mnt/user-data/outputs`:
+- `flight_player.py`
+- `gui_flight.py`
+- `demo_flight.csv`
