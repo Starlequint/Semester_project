@@ -14,7 +14,6 @@ from tkinter import messagebox, filedialog
 import threading
 import os
 from datetime import datetime
-from gui_flight import FlightMixin
 
 # ── Hardware ──────────────────────────────────────────────────────────────────
 from dac import set_muscle_pressure, clear_all
@@ -38,6 +37,7 @@ from control_loop import ControlLoop, TARGET_HZ as CONTROL_LOOP_HZ
 
 # ── Mixin panneaux GUI ────────────────────────────────────────────────────────
 from gui_panels import GUIPanelsMixin
+from gui_flight import FlightMixin
 
 # ── Thème UI ──────────────────────────────────────────────────────────────────
 from ui_theme import (

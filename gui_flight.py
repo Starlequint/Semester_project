@@ -9,6 +9,7 @@ from tkinter import messagebox, filedialog, simpledialog
 
 from ui_theme import GREEN, RED
 from flight_player import load_trajectory, plan_flight, report, FlightPlayer
+import constants as C
 
 
 class FlightMixin:
@@ -41,10 +42,15 @@ class FlightMixin:
             return
         self.status_var.set("Planification du vol…"); self.root.update_idletasks()
         try:
+            # Read the live slider value immediately before planning.
+            if hasattr(self, "axis_heading_var"):
+                C.CUE_HEADING_OFFSET_DEG = float(self.axis_heading_var.get())
             plan = plan_flight(*load_trajectory(path))       # a few seconds, blocks the GUI
         except Exception as e:
             messagebox.showerror("Trajectoire invalide", str(e)); return
-        if not messagebox.askokcancel("Lancer le vol ?", report(plan) +
+        if not messagebox.askokcancel("Lancer le vol ?",
+                                      f"Cap des axes : {C.CUE_HEADING_OFFSET_DEG:.0f}°\n\n" +
+                                      report(plan) +
                                       "\n\nPlateforme dégagée, main sur l'arrêt d'urgence."):
             self.status_var.set("Vol annulé"); return
 

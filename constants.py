@@ -106,6 +106,13 @@ WORKSPACE_L_MAX = 1.00          # m
 # Must be a proper rotation / signed permutation with det = +1.
 BODY_TO_PLATFORM = np.eye(3)
 
+# Horizontal heading correction applied to the complete cue vector before
+# sending it to the platform. 0 deg = body +X maps to platform +X; positive
+# angles rotate toward platform +Y (left). The GUI slider can change this
+# while planning a flight. Initial 90 deg correction addresses the observed
+# forward-cue / left-side-lift mismatch; verify at low amplitude on hardware.
+CUE_HEADING_OFFSET_DEG = 90.0
+
 # Point whose motion the passenger feels (head / seat reference), in PLATFORM
 # coordinates, relative to the platform-frame origin (centre of the attach
 # plane, z = 0).  IK rotates about the origin, so a pitch of 6 deg moves a

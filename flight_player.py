@@ -87,8 +87,16 @@ def _resample_with_tail(t, f, w, dt):
 
 def plan_flight(t, f, w, dt: float = 1.0 / C.CONTROL_RATE_HZ) -> FlightPlan:
     t = np.asarray(t, float); f = np.asarray(f, float); w = np.asarray(w, float)
-    M = np.asarray(C.BODY_TO_PLATFORM, float)
-    assert abs(np.linalg.det(M) - 1.0) < 1e-9, "BODY_TO_PLATFORM must have det=+1"
+    M0 = np.asarray(C.BODY_TO_PLATFORM, float)
+    assert abs(np.linalg.det(M0) - 1.0) < 1e-9, "BODY_TO_PLATFORM must have det=+1"
+    # Rotate the complete cue frame about vertical. This changes the heading
+    # of surge/sway and the corresponding roll/pitch cue axes together.
+    heading = np.deg2rad(float(C.CUE_HEADING_OFFSET_DEG))
+    ch, sh = np.cos(heading), np.sin(heading)
+    R_heading = np.array([[ch, -sh, 0.0],
+                          [sh,  ch, 0.0],
+                          [0.0, 0.0, 1.0]])
+    M = R_heading @ M0
 
     grid, F, W = _resample_with_tail(t, f, w, dt)
     mc = MotionCueing6DOF(dt)

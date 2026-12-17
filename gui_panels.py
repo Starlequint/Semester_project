@@ -10,6 +10,7 @@ initialisés dans RobotGUI.__init__.
 import tkinter as tk
 from tkinter import messagebox
 import math
+import constants as C
 
 from geometry import (
     MUSCLE_LABELS, VALVE_OF_MUSCLE, ADC_CH_OF_MUSCLE,
@@ -817,6 +818,13 @@ class GUIPanelsMixin:
         for c in range(10):
             card.columnconfigure(c, weight=1)
 
+    def _on_axis_heading_changed(self, value):
+        """Update the heading used by the next offline flight plan."""
+        angle = float(value)
+        C.CUE_HEADING_OFFSET_DEG = angle
+        if hasattr(self, "axis_heading_label"):
+            self.axis_heading_label.config(text=f"{angle:.0f}°")
+
     def _build_control_panel(self, parent):
         card = build_card(parent, "⚙️  Contrôles")
 
@@ -855,14 +863,36 @@ class GUIPanelsMixin:
                                       cursor="hand2", padx=8, pady=4, command=self._toggle_auto_sequence)
         self.auto_seq_btn.pack(fill="x", pady=(0, 2))
 
-        self.flight_btn = tk.Button(
-            card, text="✈  Démarrer vol", font=FLABEL,
-            bg=BG3, fg=GREEN, relief="flat",
-            activebackground=GREEN, activeforeground=BG,
-            cursor="hand2", padx=8, pady=4,
-            command=self._toggle_flight
-        )
+        self.flight_btn = tk.Button(card, text="✈  Démarrer vol", font=FLABEL,
+                                    bg=BG3, fg=GREEN, relief="flat",
+                                    activebackground=GREEN, activeforeground=BG,
+                                    cursor="hand2", padx=8, pady=4,
+                                    command=self._toggle_flight)
         self.flight_btn.pack(fill="x", pady=(0, 2))
+
+        # Horizontal cue heading: rotate the forward/sway axes around Z.
+        heading_frame = tk.Frame(card, bg=BG2)
+        heading_frame.pack(fill="x", pady=(3, 2))
+        heading_title = tk.Frame(heading_frame, bg=BG2)
+        heading_title.pack(fill="x")
+        tk.Label(heading_title, text="Direction des axes de vol", font=FLABEL,
+                 bg=BG2, fg=TEXT).pack(side="left")
+        self.axis_heading_label = tk.Label(heading_title,
+                 text=f"{C.CUE_HEADING_OFFSET_DEG:.0f}°", font=FMONO,
+                 bg=BG2, fg=GREEN)
+        self.axis_heading_label.pack(side="right")
+        self.axis_heading_var = tk.DoubleVar(value=C.CUE_HEADING_OFFSET_DEG)
+        self.axis_heading_scale = tk.Scale(
+            heading_frame, from_=0, to=360, resolution=1, orient="horizontal",
+            variable=self.axis_heading_var, command=self._on_axis_heading_changed,
+            showvalue=False, length=230, bg=BG2, fg=TEXT, troughcolor=BG3,
+            highlightthickness=0, activebackground=GREEN, bd=0)
+        self.axis_heading_scale.pack(fill="x")
+        tk.Label(heading_frame,
+                 text="0° = actuel  ·  90° = +90°  ·  180° = inversé  ·  270° = −90°",
+                 font=("Helvetica", 7), bg=BG2, fg=DIMTEXT,
+                 wraplength=260, justify="left").pack(anchor="w")
+
         try:
             seq_info = auto_seq_summary()
         except Exception:
